@@ -147,6 +147,8 @@
     const emMenu = live.showEm ? `<div class="emmenu">${ac.emergency.map(l => `<button data-em="${l.id}">${esc(l.title)}</button>`).join("")}<button data-em="">Cancel</button></div>` : "";
     const fb = live.fb ? `<div class="fb ${live.fb.level}">${esc(live.fb.text)}</div>` : `<div class="fb info">Do the item marked ▸: click the matching control or gauge.</div>`;
     const side = document.getElementById("side");
+    const oldList = side.querySelector(".items");
+    const prevTop = oldList ? oldList.scrollTop : 0;
     side.innerHTML = `
       <div class="sidehead"><a href="#home" class="back">‹ Home</a><span class="mode ${live.mode}">${live.mode === "recall" ? "RECALL" : "GUIDED"}</span><span id="clock" class="clock">${fmtT(run.t)}</span></div>
       <h2>${esc(run.title)}</h2>
@@ -161,7 +163,15 @@
       ${emMenu}
       <ol class="items">${html}</ol>`;
     const cur = document.getElementById("curItem");
-    if (cur) cur.scrollIntoView({ block: "nearest" });
+    // Keep the current item about a quarter of the way down, so the last items done stay above it
+    // and the ones coming up stay visible below (Recall mode still hides their text).
+    const list = side.querySelector(".items");
+    if (cur && list) {
+      list.scrollTop = prevTop;
+      const target = Math.max(0, list.scrollTop + cur.getBoundingClientRect().top - list.getBoundingClientRect().top - list.clientHeight * 0.25);
+      const calm = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      list.scrollTo({ top: target, behavior: calm ? "auto" : "smooth" });
+    }
     side.onclick = e => {
       const b = e.target.closest("button");
       if (!b) return;
