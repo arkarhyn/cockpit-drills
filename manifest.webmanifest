@@ -1,0 +1,11 @@
+{
+  "name": "Cockpit Drills",
+  "short_name": "Drills",
+  "description": "Practise aircraft checklists on a clickable cockpit panel. For simulator practice only.",
+  "start_url": "./#home",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0d1117",
+  "theme_color": "#0d1117",
+  "icons": [{ "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
