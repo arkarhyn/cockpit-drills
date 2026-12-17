@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cockpit Drills: sound test</title>
+<link rel="stylesheet" href="../styles.css">
+<style>
+  .wrap { max-width: 1000px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 22px; margin: 0 0 4px; } h2 { font-size: 16px; margin: 22px 0 8px; }
+  .row { display: grid; grid-template-columns: 210px 1fr auto; gap: 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .row p { margin: 0; color: var(--muted); font-size: 14px; }
+  button { min-height: 44px; padding: 8px 14px; font: inherit; font-size: 15px; color: var(--ink); background: #21262d; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  .play { text-align: left; font-weight: 600; }
+  .on { background: #123d26; border-color: var(--green); }
+  .mark { display: flex; gap: 6px; } .mark button { min-width: 64px; padding: 8px 10px; font-size: 13px; }
+  .mark .sel { background: #1c3a5e; border-color: var(--accent); }
+  .eng { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+  #rpm { width: 100%; height: 40px; } #note { width: 100%; box-sizing: border-box; font: inherit; font-size: 15px; background: #0b0f14; color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+  @media (max-width: 720px) { .row { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Sound test</h1>
+  <p class="muted">Play each sound and mark it if you like. Copy your notes at the bottom and paste them to Claude. <button id="stop">Stop everything</button></p>
+  <div id="list"></div>
+  <h2>Engine</h2>
+  <div class="row"><button class="play" id="eng">Engine on</button><p>Follows the RPM below.</p><div class="mark" data-for="Engine note"></div></div>
+  <div class="eng"><b id="rpmv">1000 RPM</b>
+    <button data-rpm="700">Idle 700</button><button data-rpm="1000">Taxi 1000</button><button data-rpm="1800">Run-up 1800</button><button data-rpm="2300">Cruise 2300</button><button data-rpm="2500">Climb 2500</button></div>
+  <input id="rpm" type="range" min="600" max="2700" step="10" value="1000" aria-label="RPM">
+  <div class="row"><button class="play" id="faint">Volume: normal</button><p>Normal on the ground and after a power change. Faint is what it fades to in the air.</p><div class="mark" data-for="Faint engine volume"></div></div>
+  <h2>In context</h2>
+  <div id="scenes"></div>
+  <h2>Notes</h2>
+  <textarea id="note" rows="3" placeholder="Anything else, in your own words"></textarea>
+  <p><button id="copy">Copy my notes</button> <span id="copied" class="muted" role="status"></span></p>
+</div>
+<script src="../sound.js"></script>
+<script>
+(function () {
+  "use strict";
+  const $ = s => document.querySelector(s);
+  let ctx = null, snd = null, rpm = 1000, engOn = false, level = Sound.ENGINE_UP, timers = [];
+  const marks = {}, heldOn = {};
+  function ready() {
+    if (!ctx) { ctx = new (window.AudioContext || window.webkitAudioContext)(); snd = Sound.create(ctx); }
+    if (ctx.state === "suspended") ctx.resume();
+    return snd;
+  }
+  const GROUPS = [
+    ["Controls", [["toggle", "Switch", "Master, lights, avionics, fuel pump"], ["button", "Push button", "Autopilot keys, COM swap, BARO"], ["select", "Selector", "Magnetos, fuel selector, flaps"], ["lever", "Lever", "Throttle and mixture"]]],
+    ["Alerts", [["horn", "Stall horn", "Holds while you are too slow. Tap again to stop.", 1], ["apDisc", "Autopilot disconnect", "Plays once"], ["chime", "Warning chime", "LOW VOLTS or OIL PRESSURE in flight"]]],
+    ["Starting", [["starter", "Starter", "Holds while cranking. Tap again to stop.", 1], ["catch", "Engine catches", "Plays once as it fires up"], ["pump", "Fuel pump", "Faint on purpose. Tap again to stop.", 1]]],
+    ["Failures", [["bang", "Bang", "Engine failure after takeoff"], ["cough", "Cough", "Out of fuel in cruise"], ["fire", "Fire", "Engine fire on start. Tap again to stop.", 1]]]
+  ];
+  const markHtml = name => `<div class="mark" data-for="${name}"></div>`;
+  $("#list").innerHTML = GROUPS.map(([g, xs]) => `<h2>${g}</h2>` + xs.map(([id, name, about, hold]) =>
+    `<div class="row"><button class="play" data-snd="${id}" ${hold ? "data-hold" : ""}>${name}</button><p>${about}</p>${markHtml(name)}</div>`).join("")).join("");
+
+  const at = (s, f) => timers.push(setTimeout(f, s * 1000));
+  const SCENES = {
+    "Engine start": ["Pump, starter, catch, idle", s => { s.pump(true); at(1.5, () => { s.pump(false); s.play("select"); s.starter(true); }); at(3.2, () => { s.starter(false); s.play("catch"); setEngine(900, Sound.ENGINE_UP); }); at(4.5, () => setEngine(1000, Sound.ENGINE_UP)); at(8, stopAll); }],
+    "Setting cruise power": ["Climb power, pull back to 2300, then it fades to faint", s => { setEngine(2500, Sound.ENGINE_UP); at(2, () => { s.play("lever"); setEngine(2300, Sound.ENGINE_UP); }); at(6, () => setEngine(2300, Sound.ENGINE_FAINT)); at(11, stopAll); }],
+    "Engine failure after takeoff": ["Climb, bang, silence, stall horn", s => { setEngine(2500, Sound.ENGINE_UP); at(2.5, () => { s.engineQuit("bang"); engOn = false; paint(); }); at(6.5, () => s.horn(true)); at(9, stopAll); }],
+    "Engine failure in cruise": ["Faint engine, cough, silence", s => { setEngine(2300, Sound.ENGINE_FAINT); at(3, () => { s.engineQuit("cough"); engOn = false; paint(); }); at(7, stopAll); }],
+    "Fire on start": ["Cranking with no catch, crackle underneath", s => { s.starter(true); at(1, () => s.fire(true)); at(6, stopAll); }]
+  };
+  $("#scenes").innerHTML = Object.entries(SCENES).map(([n, [about]]) => `<div class="row"><button class="play" data-scene="${n}">${n}</button><p>${about}</p>${markHtml(n)}</div>`).join("");
+  document.querySelectorAll(".mark").forEach(m => { m.innerHTML = ["Good", "Louder", "Quieter", "Wrong"].map(v => `<button data-mark="${v}" aria-pressed="false">${v}</button>`).join(""); });
+
+  function setEngine(r, l) { rpm = r; level = l; engOn = true; ready().engine(rpm, level); paint(); }
+  function stopAll() { timers.forEach(clearTimeout); timers = []; for (const k in heldOn) delete heldOn[k]; engOn = false; if (snd) snd.silence(); paint(); }
+  function paint() {
+    $("#eng").textContent = engOn ? "Engine off" : "Engine on"; $("#eng").classList.toggle("on", engOn);
+    $("#faint").textContent = level === Sound.ENGINE_UP ? "Volume: normal" : "Volume: faint";
+    $("#rpmv").textContent = rpm + " RPM"; $("#rpm").value = rpm;
+    document.querySelectorAll("[data-hold]").forEach(b => b.classList.toggle("on", !!heldOn[b.dataset.snd]));
+  }
+  document.addEventListener("click", e => {
+    const b = e.target.closest("button"); if (!b) return;
+    const d = b.dataset;
+    if (d.snd) { const s = ready(); if ("hold" in d) { heldOn[d.snd] = !heldOn[d.snd]; s[d.snd](heldOn[d.snd]); paint(); } else s.play(d.snd); }
+    else if (d.scene) { const s = ready(); stopAll(); SCENES[d.scene][1](s); }
+    else if (d.rpm) { rpm = +d.rpm; if (engOn) setEngine(rpm, level); else paint(); }
+    else if (d.mark) {
+      const box = b.parentNode, name = box.dataset.for;
+      marks[name] = marks[name] === d.mark ? null : d.mark;
+      box.querySelectorAll("button").forEach(x => { const on = x.dataset.mark === marks[name]; x.classList.toggle("sel", on); x.setAttribute("aria-pressed", on); });
+    }
+    else if (b.id === "eng") { if (engOn) { engOn = false; snd.engineQuit("stop"); paint(); } else setEngine(rpm, level); }
+    else if (b.id === "faint") { level = level === Sound.ENGINE_UP ? Sound.ENGINE_FAINT : Sound.ENGINE_UP; if (engOn) setEngine(rpm, level); else paint(); }
+    else if (b.id === "stop") stopAll();
+    else if (b.id === "copy") {
+      const lines = Object.entries(marks).filter(x => x[1]).map(([n, v]) => `${n}: ${v}`);
+      const txt = ["Sound test notes", ...(lines.length ? lines : ["(nothing marked)"]), $("#note").value.trim()].filter(Boolean).join("\n");
+      navigator.clipboard.writeText(txt).then(() => { $("#copied").textContent = "Copied. Paste it to Claude."; }, () => { $("#note").value = txt; $("#note").select(); $("#copied").textContent = "Could not copy on its own: press Ctrl+C."; });
+    }
+  });
+  $("#rpm").addEventListener("input", e => { rpm = +e.target.value; if (engOn) setEngine(rpm, level); else paint(); });
+  document.addEventListener("visibilitychange", () => { if (document.hidden) stopAll(); });
+  paint();
+})();
+</script>
+</body>
+</html>
