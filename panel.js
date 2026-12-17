@@ -55,9 +55,20 @@
     </div>`;
   }
 
-  function build(host, ac, onAction) {
-    const rows = ac.panel.rows.map(row => `<div class="prow">${row.map(g =>
-      `<section class="pgroup"><h4>${esc(g.title)}</h4><div class="pctls">${g.ctls.map(id => ctlHtml(ac, id)).join("")}</div></section>`).join("")}</div>`).join("");
+  const groupHtml = (ac, g) => `<section class="pgroup"><h4>${esc(g.title)}</h4><div class="pctls">${g.ctls.map(id => ctlHtml(ac, id)).join("")}</div></section>`;
+  const rowHtml = (ac, row) => `<div class="prow">${row.map(g => groupHtml(ac, g)).join("")}</div>`;
+  // Touch: buttons are bigger, so the tall levers stand on the left and the groups after them wrap alongside.
+  function touchRows(ac) {
+    const hasLever = g => g.ctls.some(id => ac.controls[id].type === "lever");
+    const first = ac.panel.rows.findIndex(row => row.some(hasLever));
+    if (first < 0) return ac.panel.rows.map(row => rowHtml(ac, row)).join("");
+    const deck = ac.panel.rows.slice(first).flat();
+    return ac.panel.rows.slice(0, first).map(row => rowHtml(ac, row)).join("") +
+      `<div class="deck">${rowHtml(ac, deck.filter(hasLever))}${rowHtml(ac, deck.filter(g => !hasLever(g)))}</div>`;
+  }
+
+  function build(host, ac, onAction, opts) {
+    const rows = opts && opts.touch ? touchRows(ac) : ac.panel.rows.map(row => rowHtml(ac, row)).join("");
     host.innerHTML = `<div class="panel">${g1000(ac)}${rows}<div class="cue" data-v="cue"></div><div class="smoke" data-v="smoke"></div></div>`;
     const el = host.firstElementChild;
     const v = {};
@@ -65,13 +76,13 @@
     el.addEventListener("click", e => {
       const t = e.target;
       const to = t.closest("[data-to]");
-      if (to) return onAction({ type: "set", control: to.dataset.ctl, to: to.dataset.to });
+      if (to) return onAction({ type: "set", control: to.dataset.ctl, to: to.dataset.to }, to);
       const tg = t.closest("[data-toggle]");
-      if (tg) return onAction({ type: "set", control: tg.dataset.ctl, to: tg.classList.contains("on") ? "off" : "on" });
+      if (tg) return onAction({ type: "set", control: tg.dataset.ctl, to: tg.classList.contains("on") ? "off" : "on" }, tg);
       const pr = t.closest("[data-press]");
-      if (pr) { pr.classList.add("pressed"); setTimeout(() => pr.classList.remove("pressed"), 150); return onAction({ type: "press", control: pr.dataset.press }); }
+      if (pr) { pr.classList.add("pressed"); setTimeout(() => pr.classList.remove("pressed"), 150); return onAction({ type: "press", control: pr.dataset.press }, pr); }
       const ins = t.closest("[data-inst]");
-      if (ins) { ins.classList.add("looked"); setTimeout(() => ins.classList.remove("looked"), 300); return onAction({ type: "verify", target: ins.dataset.inst }); }
+      if (ins) { ins.classList.add("looked"); setTimeout(() => ins.classList.remove("looked"), 300); return onAction({ type: "verify", target: ins.dataset.inst }, ins); }
     });
     return { el, v, ac };
   }
@@ -142,8 +153,31 @@
     if (it.kind === "press") sel.push(`[data-press="${it.control}"]`);
     if (it.kind === "verify") sel.push(`[data-inst="${it.target}"]`);
     for (const c of Object.keys(it.targets || {})) sel.push(`[data-toggle][data-ctl="${c}"]`);
-    if (sel.length) p.el.querySelectorAll(sel.join(",")).forEach(n => n.classList.add("hint"));
+    const found = sel.length ? p.el.querySelectorAll(sel.join(",")) : [];
+    found.forEach(n => n.classList.add("hint"));
+    if (found[0]) found[0].scrollIntoView({ block: "nearest" });  // on a short screen the panel can be scrolled away from it
   }
 
-  root.Panel = { build, update, highlight };
+  // Colour a control for a moment: ok (green), miss (red) or info (amber).
+  const FLASH_MS = 650;
+  function flash(els, level) {
+    for (const n of els) {
+      clearTimeout(n._flash);
+      n.classList.remove("flash-ok", "flash-miss", "flash-info");
+      void n.offsetWidth;  // restart the glow when the same control is tapped again
+      n.classList.add("flash-" + level);
+      n._flash = setTimeout(() => n.classList.remove("flash-" + level), FLASH_MS);
+    }
+  }
+  // The control an item belongs to: the chosen position when it is right, the whole control when it is not.
+  function flashItem(p, it, level) {
+    const sel = [];
+    if (it.kind === "set") sel.push(`[data-toggle][data-ctl="${it.control}"]`, level === "ok" ? `[data-ctl="${it.control}"][data-to="${it.to}"]` : `[data-grp="${it.control}"]`);
+    if (it.kind === "press") sel.push(`[data-press="${it.control}"]`);
+    if (it.kind === "verify") sel.push(`[data-inst="${it.target}"]`);
+    for (const c of Object.keys(it.targets || {})) sel.push(`[data-toggle][data-ctl="${c}"]`);
+    if (sel.length) flash(p.el.querySelectorAll(sel.join(",")), level);
+  }
+
+  root.Panel = { build, update, highlight, flash, flashItem };
 })(typeof self !== "undefined" ? self : this);

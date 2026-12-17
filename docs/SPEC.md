@@ -22,5 +22,13 @@ Miss: an action that is not the current item; confirming something not done; a s
 emergency checklist; a press that did not achieve its check. Accuracy = items with no miss / items.
 Drills also record time from the failure to naming the right checklist.
 
+## Added 2026-12-17: fluidity
+- Feedback on the control: `Panel.flash` / `flashItem`, coloured by the feedback level (ok, miss, info).
+- A tap on the current row is the same action as Space, misses included. Taps within 0.3 s of the last are ignored.
+- Upcoming items fade by distance in Guided mode and drills (3 bright, 3 dimmer, the rest dimmest).
+- Full flight saves after every action (`Runner.snapshot` / `restore`, localStorage `cockpit-drills:resume`). A signature of
+  the controls, presets and normal lists refuses a save made with other checklists. Bump `SAVE_V` if the run or state shape changes.
+- Touch layout (`html.touch`): buttons 40 px tall with 13 px text; `Panel.build` puts the levers beside the other groups.
+
 ## Not in v1
 Sheet sync, phone layout, other aircraft, audio, a flight model.

@@ -135,3 +135,33 @@ test("a tripped alternator resets by cycling ALT; a dead one does not", () => {
     assert.equal(Sim.annunciations(s).some(a => a.text === "LOW VOLTS"), expectLow, kind);
   }
 });
+
+test("a full flight saved partway and restored finishes clean", () => {
+  let { run, state } = Runner.create(ac, Sim, { kind: "full" }, { mode: "recall" });
+  for (let n = 0; n < 4000 && run.i < 60; n++) {
+    const a = Runner.ideal(ac, Sim, run, state);
+    if (a) state = Runner.act(ac, Sim, run, state, a).state;
+    state = Runner.tick(ac, Sim, run, state, 0.5);
+  }
+  assert.equal(run.i, 60);
+  const stored = JSON.stringify(Runner.snapshot(ac, run, state));
+  const got = Runner.restore(ac, JSON.parse(stored));
+  assert.deepEqual(got, { run, state });
+  fly(got.run, got.state, { maxT: 3000 });
+  assert.ok(got.run.done);
+  const sum = Runner.summary(got.run);
+  assert.equal(sum.misses, 0);
+  assert.equal(sum.mode, "recall");
+  assert.ok(sum.t > run.t);
+  assert.equal(run.i, 60, "the saved run is a copy");
+});
+
+test("a save is refused when the checklists changed, the run is over or it is not a save", () => {
+  const { run, state } = Runner.create(ac, Sim, { kind: "full" }, {});
+  const snap = Runner.snapshot(ac, run, state);
+  assert.ok(Runner.restore(ac, snap));
+  const changed = { ...ac, normal: ac.normal.map((l, k) => k ? l : { ...l, items: l.items.slice(1) }) };
+  assert.equal(Runner.restore(changed, snap), null);
+  assert.equal(Runner.restore(ac, { ...snap, run: { ...snap.run, done: true } }), null);
+  for (const bad of [null, {}, { sig: snap.sig }]) assert.equal(Runner.restore(ac, bad), null);
+});

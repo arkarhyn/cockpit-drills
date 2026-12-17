@@ -19,7 +19,30 @@
     if (db.runs.length > 1000) db.runs = db.runs.slice(-1000);
     save(db);
   }
+  // One saved Full flight, so leaving partway loses nothing.
+  const SAVE_KEY = "cockpit-drills:resume";
+  const clearSave = () => { try { localStorage.removeItem(SAVE_KEY); } catch { /* storage blocked */ } };
+  function readSave() {
+    let snap = null;
+    try { snap = JSON.parse(localStorage.getItem(SAVE_KEY)); } catch { /* unreadable: treat as none */ }
+    const got = Runner.restore(ac, snap);
+    if (!got && snap) clearSave();  // the checklists have changed since
+    return got && { ...got, revealed: snap.revealed || [] };
+  }
+  function saveRun() {
+    if (!live || live.spec.kind !== "full" || !live.touched || live.run.done) return;
+    try {
+      localStorage.setItem(SAVE_KEY, JSON.stringify({ ...Runner.snapshot(ac, live.run, live.state), revealed: [...live.revealed] }));
+    } catch { /* storage full or blocked: the flight still runs, it just cannot be resumed */ }
+  }
+  window.addEventListener("pagehide", saveRun);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) saveRun(); });
+
   const runsFor = (spec, mode) => load().runs.filter(r => r.key === specKey(spec, mode));
+
+  // Touch screens get bigger buttons and a layout to fit them (html.touch in styles.css).
+  const touch = navigator.maxTouchPoints > 0 || window.matchMedia("(any-pointer: coarse)").matches;
+  document.documentElement.classList.toggle("touch", touch);
 
   // ---------- routing ----------
   let live = null;  // the active run
@@ -29,6 +52,11 @@
     const [view, a, b] = h.split("/");
     if (view === "run") return startRun({ kind: "normal", id: a }, b || "guided");
     if (view === "emer") return startRun({ kind: "emergency", id: a }, "guided");
+    if (view === "full" && a === "resume") {
+      const got = readSave();
+      if (got) return startRun(got.run.spec, got.run.mode, got);
+      return home();
+    }
     if (view === "full") return startRun({ kind: "full" }, a || "guided");
     if (view === "drill") return startRun({ kind: "drill", id: a }, "guided");
     if (view === "surprise") return startRun({ kind: "surprise" }, "guided");
@@ -47,6 +75,9 @@
     return `last ${pct(last.accuracy)} in ${fmtT(last.t)}${clean.length ? ` · best clean ${fmtT(Math.min(...clean.map(r => r.t)))}` : ""} · ${rs.length} run${rs.length > 1 ? "s" : ""}`;
   }
   function home() {
+    const saved = readSave();
+    const resume = saved ? `<div class="go"><a href="#full/resume">Resume Full flight: item ${saved.run.i + 1} of ${saved.run.items.length}, ${fmtT(saved.run.t)}${saved.run.mode === "recall" ? " (Recall)" : ""}</a></div>
+      <div class="meta">Starting a new Full flight replaces this one.</div>` : "";
     const card = (l, links) => `<div class="card"><h3>${esc(l.title)}</h3><div class="meta">${l.items.length} items</div>${links}</div>`;
     const normal = ac.normal.map((l, n) => card({ ...l, title: `${n + 1}. ${l.title}` },
       `<div class="go"><a href="#run/${l.id}/guided">Guided</a><a href="#run/${l.id}/recall">Recall</a></div>
@@ -57,7 +88,8 @@
     app.innerHTML = `
       <div class="page">
         <p class="lead">Practise the ${esc(ac.name)} checklists on a clickable panel. <b>Guided</b> shows each item; click the matching switch,
-        lever or gauge. <b>Recall</b> hides the items. Space confirms an item that is already set; H shows a hint.</p>
+        lever or gauge. <b>Recall</b> hides the items. If an item is already set, tap its row in the checklist or press Space; H shows a hint.</p>
+        ${resume}
         <h2>Normal procedures</h2>
         <div class="grid">${normal}
           <div class="card wide"><h3>Full flight</h3><div class="meta">All ${ac.normal.length} checklists in order, from cold and dark to shutdown.</div>
@@ -75,29 +107,67 @@
   }
 
   // ---------- a run ----------
-  function startRun(spec, mode) {
-    let created;
-    try { created = Runner.create(ac, Sim, spec, { mode }); } catch (e) { app.innerHTML = `<div class="page"><p>${esc(e.message)}</p><a href="#home">Home</a></div>`; return; }
+  function startRun(spec, mode, saved) {
+    let created = saved;
+    if (!saved) try { created = Runner.create(ac, Sim, spec, { mode }); } catch (e) { app.innerHTML = `<div class="page"><p>${esc(e.message)}</p><a href="#home">Home</a></div>`; return; }
     const { run } = created;
     app.innerHTML = `<div class="runview"><div id="panelHost"></div><aside id="side"></aside></div><div id="results"></div>`;
     // buttons never keep focus, so Space always means "confirm" and never re-presses the last control
     app.querySelector(".runview").addEventListener("mousedown", e => { if (e.target.closest("button")) e.preventDefault(); });
-    live = { run, state: created.state, spec, mode, fb: null, revealed: new Set(), hint: false, sig: "", saved: false, cueUntil: 0, cueText: "" };
-    live.panel = Panel.build(document.getElementById("panelHost"), ac, a => act(a));
+    live = { run, state: created.state, spec, mode, fb: null, revealed: new Set(saved ? saved.revealed : []), hint: false, touched: !!saved, sure: 0, rowTap: 0, sig: "", saved: false, cueUntil: 0, cueText: "" };
+    if (saved) live.fb = { level: "info", text: "Resumed where you left off." };
+    document.body.classList.add("flying");
+    live.panel = Panel.build(document.getElementById("panelHost"), ac, act, { touch });
     live.timer = setInterval(loop, 100);
     renderSide();
     loop();
   }
-  function stop() { if (live) clearInterval(live.timer); live = null; }
+  function stop() {
+    if (live) { saveRun(); clearInterval(live.timer); }
+    live = null;
+    document.body.classList.remove("flying");
+  }
+  // Start over in the same mode. A Full flight asks for a second press first, since it can be long.
+  const SURE_MS = 3000;
+  function restart() {
+    if (!live) return;
+    const full = live.spec.kind === "full", me = live;
+    if (full && live.touched && !live.run.done && !(performance.now() - live.sure < SURE_MS && live.sure)) {
+      live.sure = performance.now();
+      live.fb = { level: "info", text: "Press Restart again to start the whole flight over." };
+      renderSide();
+      setTimeout(() => {
+        if (live !== me || !me.sure) return;
+        me.sure = 0;
+        me.fb = null;
+        renderSide();
+      }, SURE_MS);
+      return;
+    }
+    if (full) {
+      live.touched = false;  // so leaving this run does not save it again
+      clearSave();
+      window.history.replaceState(null, "", "#full/" + live.mode);
+    }
+    route();
+  }
 
-  function act(a) {
+  // el: the control that was tapped; without one (Space, a row tap) the item's own control is coloured.
+  function act(a, el) {
     if (!live || live.run.done) return;
+    const it = Runner.current(live.run);
+    live.sure = 0;
+    live.touched = true;
     const cueBefore = live.run.log.length;
     const r = Runner.act(ac, Sim, live.run, live.state, a);
     live.state = r.state;
     if (r.fb) live.fb = r.fb;
     if (live.run.log.length > cueBefore) cue();
     if (a.type !== "hint") { live.hint = false; Panel.highlight(live.panel, null); }
+    if (r.fb && el) Panel.flash([el], r.fb.level);
+    else if (r.fb && a.type === "confirm" && it) Panel.flashItem(live.panel, it, r.fb.level);
+    saveRun();
+    if (live.spec.kind === "full" && location.hash !== "#full/resume") window.history.replaceState(null, "", "#full/resume");  // a page refresh resumes too
     renderSide();
     loop();
   }
@@ -128,20 +198,23 @@
     return `<span class="say">${esc(it.say)}</span><span class="dots"></span><span class="resp">${esc(it.resp)}</span>`;
   }
 
+  const ROW_TAP_MS = 300;
   function renderSide() {
     if (!live) return;
     const { run } = live;
-    const sig = `${run.i}|${run.items.length}|${run.res.map(r => r.misses.length + (r.done ? "d" : "") + (r.skipped ? "s" : "")).join(",")}|${live.revealed.size}|${live.fb && live.fb.text}|${live.showEm}`;
+    const sig = `${run.i}|${run.items.length}|${run.res.map(r => r.misses.length + (r.done ? "d" : "") + (r.skipped ? "s" : "")).join(",")}|${live.revealed.size}|${live.fb && live.fb.text}|${live.showEm}|${live.sure}`;
     if (sig === live.sig) return;
     live.sig = sig;
-    let html = "";
+    let html = "", ahead = 0;
+    const fade = live.mode === "guided";  // Guided and drills: the next three stay bright, later ones step back
     run.items.forEach((it, k) => {
       const sec = run.sections[it.section];
       if (sec.start === k) html += `<li class="sec ${sec.kind}">${esc(sec.title)}</li>`;
       const r = run.res[k];
       if (r.na) return;
-      const cls = [k === run.i ? "cur" : "", r.done ? "done" : "", r.skipped ? "skipped" : "", r.misses.length ? "missed" : "", r.abandoned ? "abandoned" : "", it.memory ? "mem" : ""].join(" ");
-      html += `<li class="${cls}" ${k === run.i ? 'id="curItem"' : ""}><span class="mark">${r.done ? "✓" : r.skipped ? "×" : k === run.i ? "▸" : ""}</span>${itemText(it, k)}${r.misses.length ? `<span class="mc">${r.misses.length}</span>` : ""}</li>`;
+      if (k > run.i) ahead++;
+      const cls = [k === run.i ? "cur" : "", r.done ? "done" : "", r.skipped ? "skipped" : "", r.misses.length ? "missed" : "", r.abandoned ? "abandoned" : "", it.memory ? "mem" : "", fade && k > run.i ? (ahead <= 3 ? "near" : ahead <= 6 ? "far" : "farther") : ""].join(" ");
+      html += `<li class="${cls}" ${k === run.i ? 'id="curItem" title="Tap if it is already set or done (Space)"' : ""}><span class="mark">${r.done ? "✓" : r.skipped ? "×" : k === run.i ? "▸" : ""}</span>${itemText(it, k)}${r.misses.length ? `<span class="mc">${r.misses.length}</span>` : ""}</li>`;
     });
     const canDeclare = live.spec.kind === "drill" || live.spec.kind === "surprise";
     const emMenu = live.showEm ? `<div class="emmenu">${ac.emergency.map(l => `<button data-em="${l.id}">${esc(l.title)}</button>`).join("")}<button data-em="">Cancel</button></div>` : "";
@@ -157,7 +230,7 @@
         <button data-do="confirm" title="Space">✓ Already set</button>
         <button data-do="hint" title="H">Hint</button>
         <button data-do="skip">Skip</button>
-        <button data-do="restart" title="R">Restart</button>
+        <button data-do="restart" title="R">${live.sure ? "Sure?" : "Restart"}</button>
         ${canDeclare ? `<button data-do="emergency" class="emer">Emergency</button>` : ""}
       </div>
       ${emMenu}
@@ -174,7 +247,11 @@
     }
     side.onclick = e => {
       const b = e.target.closest("button");
-      if (!b) return;
+      if (!b) {
+        // the current row works like Space; a quick second tap would hit the next item, so it is ignored
+        if (e.target.closest("#curItem") && performance.now() - live.rowTap > ROW_TAP_MS) { live.rowTap = performance.now(); doBtn("confirm"); }
+        return;
+      }
       if (b.dataset.em !== undefined) { live.showEm = false; if (b.dataset.em) act({ type: "declare", id: b.dataset.em }); else renderSide(); return; }
       doBtn(b.dataset.do);
     };
@@ -183,7 +260,7 @@
     if (!live) return;
     if (what === "confirm") act({ type: "confirm" });
     else if (what === "skip") act({ type: "skip" });
-    else if (what === "restart") route();
+    else if (what === "restart") restart();
     else if (what === "emergency") { live.showEm = !live.showEm; renderSide(); }
     else if (what === "hint") {
       const it = Runner.current(live.run);
@@ -206,6 +283,7 @@
 
   function finish() {
     live.saved = true;
+    if (live.spec.kind === "full") clearSave();
     const sum = Runner.summary(live.run);
     record(sum);
     const prev = runsFor(live.spec, live.mode).slice(0, -1).filter(r => r.missedItems === 0);
@@ -232,7 +310,7 @@
           <a href="#home">Home</a>
         </div>
       </div></div>`;
-    document.querySelector("[data-again]").onclick = () => route();
+    document.querySelector("[data-again]").onclick = e => { e.preventDefault(); restart(); };
   }
 
   // ---------- history ----------
@@ -280,7 +358,11 @@
         <li>Engine: it needs priming to start, the key springs back from START, mixture cutoff stops it, single magnetos drop RPM.</li>
       </ul>
       <h3>Keys</h3>
-      <ul><li><b>Space</b>: confirm an item that is already set, or an action item (briefings, checks)</li><li><b>H</b>: hint (counted)</li><li><b>R</b>: restart</li><li><b>Esc</b>: home</li></ul>
+      <ul><li><b>Space</b>, or a tap on the current checklist row: confirm an item that is already set, or an action item (briefings, checks)</li><li><b>H</b>: hint (counted)</li><li><b>R</b>: restart (twice in Full flight)</li><li><b>Esc</b>: home</li></ul>
+      <h3>Colours on the panel</h3>
+      <p>Green: right. Red: a miss. Amber: no miss, but not finished or not there yet.</p>
+      <h3>Full flight</h3>
+      <p>It saves as you go. Leave any time and pick it up from the home page. One flight is kept, in this browser; finishing or restarting clears it.</p>
       <h3>Scoring</h3>
       <p>A miss is any action that is not the current item, confirming something that is not done, a skip, a false alarm or the wrong emergency checklist.
       Moving a switch always moves it: the panel is real, the checklist judges. History stays in this browser.</p>

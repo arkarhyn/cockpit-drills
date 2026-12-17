@@ -5,9 +5,11 @@ First aircraft: Cessna 172S with the G1000 NXi and GFC 700 autopilot, as in Micr
 
 **For simulator practice only. Not for real flight.** Checklist wording is this project's own; check it against your aircraft's checklist.
 
-- **Guided:** the checklist is shown; click the matching switch, lever or gauge. Space confirms an item that is already set.
+- **Guided:** the checklist is shown; click the matching switch, lever or gauge. Space, or a tap on the current checklist row, confirms an item that is already set. The control you use flashes green (right), red (miss) or amber (not finished yet).
 - **Recall:** the items are hidden; run the flow from memory.
 - **Scenario drills:** a normal checklist with a failure hidden in it (fire on start, engine failure, electrical fire, low volts). Spot it, press Emergency, pick the checklist, run it.
+- **Full flight:** all the checklists in order. It saves as you go; resume from the home page.
+- **Touch screens:** bigger buttons and a layout to fit them, switched on by itself.
 - **History:** best clean times, accuracy and your most-missed items, kept in this browser.
 
 ## Files

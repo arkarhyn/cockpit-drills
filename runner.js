@@ -245,6 +245,21 @@
     };
   }
 
-  const api = { create, act, tick, current, ideal, summary, describe, findList, check };
+  // ---- save and resume (Full flight) ----
+  // The signature covers everything a saved run depends on, so a save from older checklists is refused.
+  const SAVE_V = 1;
+  function signature(ac) {
+    const src = JSON.stringify([ac.normal, ac.controls, ac.presets]);
+    let h = 5381;
+    for (let k = 0; k < src.length; k++) h = ((h * 33) ^ src.charCodeAt(k)) >>> 0;
+    return `${SAVE_V}:${ac.id}:${h.toString(36)}`;
+  }
+  const snapshot = (ac, run, state) => JSON.parse(JSON.stringify({ sig: signature(ac), run, state }));
+  function restore(ac, snap) {
+    if (!snap || !snap.run || !snap.state || snap.run.done || snap.sig !== signature(ac)) return null;
+    return JSON.parse(JSON.stringify({ run: snap.run, state: snap.state }));
+  }
+
+  const api = { snapshot, restore, create, act, tick, current, ideal, summary, describe, findList, check };
   if (typeof module === "object" && module.exports) module.exports = api; else root.Runner = api;
 })(typeof self !== "undefined" ? self : this);

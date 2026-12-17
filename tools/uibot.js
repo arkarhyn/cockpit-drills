@@ -1,5 +1,5 @@
 // Headless UI test: an ideal pilot that works the page only through DOM clicks and keys.
-// Injected by tools/uitest.ps1 after app.js. Writes PASS/FAIL into the page title and a banner.
+// Injected after app.js. Confirms by Space and by tapping the current row in turn; set window.__botMs to change its pace. Writes PASS/FAIL into the page title and a banner.
 (function () {
   var ac = Object.values(window.AIRCRAFT)[0], n = 0, last = "";
   function q(s) { var e = document.querySelector(s); if (!e) throw new Error("no element " + s); return e; }
@@ -25,10 +25,11 @@
       if (a.type === "set") (d.type === "toggle" ? q('[data-toggle][data-ctl="' + a.control + '"]') : q('[data-ctl="' + a.control + '"][data-to="' + a.to + '"]')).click();
       else if (a.type === "press") q('[data-press="' + a.control + '"]').click();
       else if (a.type === "verify") q('[data-inst="' + a.target + '"]').click();
+      else if (a.type === "confirm" && n % 2) q("#curItem").click();
       else if (a.type === "confirm") document.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }));
       else if (a.type === "declare") { q('[data-do="emergency"]').click(); q('[data-em="' + a.id + '"]').click(); }
       n++;
       if (n > 3000) { clearInterval(timer); report("runaway at item " + L.run.i, false); }
     } catch (e) { clearInterval(timer); report(e.message, false); }
-  }, 250);
+  }, window.__botMs || 250);
 })();
