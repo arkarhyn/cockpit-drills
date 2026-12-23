@@ -68,6 +68,8 @@
   const fuelFlowing = s => s.c.fuelShutoff === "on" && s.c.mixture !== "cutoff";
   const RPM = { idle: 700, quarter: 1000, "1800": 1800, "2300": 2300 };
 
+  const BATT_VOLTS = 24.1, SAG = 0.18;  // volts, volts per second
+
   function annunciations(s) {
     const out = [];
     if (!pfdOn(s)) return out;
@@ -174,7 +176,10 @@
     // electrical
     if (altOk(s)) { s.elec.volts = 28.1; s.elec.amps = e.sinceCatch < 60 ? 8 : 3; }
     else if (bat(s)) {
-      s.elec.volts = 24.1;
+      // A failed alternator shows on the ammeter at once; the volts sag for about 20 s before LOW VOLTS.
+      // Switching ALT off takes the last of its voltage away.
+      const sagging = f.alt && c.alternator === "on" && s.elec.volts > BATT_VOLTS;
+      s.elec.volts = sagging ? Math.max(BATT_VOLTS, s.elec.volts - SAG * dt) : BATT_VOLTS;
       const loads = ["avionics1", "avionics2", "land", "taxi", "nav", "strobe", "beacon", "pitotHeat", "fuelPump"].filter(k => c[k] === "on").length;
       s.elec.amps = -(4 + loads * 2);
     } else { s.elec.volts = 0; s.elec.amps = 0; }
@@ -226,6 +231,6 @@
 
   const fuelFlow = s => s.eng.running ? Math.round(s.eng.rpm / 2500 * (s.c.mixture === "lean" ? 8.5 : 11) * 10) / 10 : 0;
 
-  const api = { initial, fromPreset, applyWorld, apply, tick, annunciations, pfdOn, mfdOn, mapOn, apPower, xpdrPower, altOk, fuelFlow, clone };
+  const api = { initial, fromPreset, applyWorld, apply, tick, annunciations, pfdOn, mfdOn, mapOn, apPower, xpdrPower, altOk, fuelFlow, clone, BATT_VOLTS };
   if (typeof module === "object" && module.exports) module.exports = api; else root.Sim = api;
 })(typeof self !== "undefined" ? self : this);

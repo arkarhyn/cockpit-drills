@@ -30,5 +30,13 @@ Drills also record time from the failure to naming the right checklist.
   the controls, presets and normal lists refuses a save made with other checklists. Bump `SAVE_V` if the run or state shape changes.
 - Touch layout (`html.touch`): buttons 40 px tall with 13 px text; `Panel.build` puts the levers beside the other groups.
 
+## Added 2026-12-23: sound and self-noticed failures
+- `sound.js`: `create` builds the sounds, `tracker` (pure) turns states into sounds, `player` owns the audio context and mute.
+- Engine volume: up on the ground and for 4 s after a power change in the air, then faint, never silent, so a failure can be heard.
+- Warning chime in flight only; one chime per 3 s. Stall horn below 50 KIAS in the air, power or not.
+- `Runner.cue`: the failure text waits `CUE_WAIT` (10 s) from the first sign, or shows at once when muted. A scenario's `cueFrom` names the check that is its first sign.
+- Alternator failure: discharge at once, LOW VOLTS after about 20 s of sagging volts; ALT off ends the sag.
+- Results say whether the failure was named before or after the text (`summary().noticed`).
+
 ## Not in v1
-Sheet sync, phone layout, other aircraft, audio, a flight model.
+Sheet sync, phone layout, other aircraft, a flight model.

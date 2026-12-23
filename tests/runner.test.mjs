@@ -128,7 +128,8 @@ test("a tripped alternator resets by cycling ALT; a dead one does not", () => {
     let s = Sim.fromPreset(ac, "cruise");
     s.fail.alt = kind;
     s = Sim.tick(s, 1);
-    assert.ok(Sim.annunciations(s).some(a => a.text === "LOW VOLTS"));
+    assert.ok(s.elec.amps < 0, "the ammeter shows it at once");
+    assert.ok(!Sim.annunciations(s).some(a => a.text === "LOW VOLTS"), "the volts take a while to sag");
     s = Sim.apply(ac, s, { type: "set", control: "alternator", to: "off" });
     s = Sim.apply(ac, s, { type: "set", control: "alternator", to: "on" });
     s = Sim.tick(s, 1);

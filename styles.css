@@ -45,6 +45,8 @@ button { font: inherit; cursor: pointer; }
 .mode { font-size: 11px; font-weight: 700; padding: 2px 6px; border-radius: 4px; background: #1f6feb; }
 .mode.recall { background: #8957e5; }
 .clock { margin-left: auto; font-variant-numeric: tabular-nums; font-size: 18px; color: var(--cyan); }
+.mute { background: none; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); font-size: 15px; line-height: 1; padding: 4px 7px; cursor: pointer; }
+.mute:hover { border-color: var(--accent); }
 #side h2 { font-size: 16px; margin: 8px 0; }
 .fb { font-size: 13px; padding: 6px 8px; border-radius: 6px; min-height: 32px; }
 .fb.ok { background: #12261a; color: #7ee787; }
@@ -168,6 +170,7 @@ button { font: inherit; cursor: pointer; }
 .cue.show { display: block; }
 .smoke { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(circle at 50% 30%, rgba(160, 160, 160, .35), rgba(90, 90, 90, .15) 60%, transparent); opacity: 0; transition: opacity 1.5s; border-radius: 10px; z-index: 2; }
 .smoke.show { opacity: 1; animation: drift 4s ease-in-out infinite alternate; }
+.smoke.show.slow { transition: opacity 8s linear; }
 @keyframes drift { to { transform: translateY(-8px); filter: blur(2px); } }
 
 /* ---------- feedback on the control that was used ---------- */
@@ -183,6 +186,7 @@ button { font: inherit; cursor: pointer; }
 .touch #panelHost { padding: 6px; color-scheme: dark; }
 .touch #side { padding: 8px 10px; }
 .touch .back { padding: 10px 10px 10px 0; }
+.touch .mute { min-width: 44px; min-height: 40px; }
 .touch #side h2 { margin: 2px 0 6px; }
 .touch .btns button { min-height: 40px; padding: 5px 7px; }
 .touch .emmenu button { min-height: 40px; }

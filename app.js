@@ -44,6 +44,20 @@
   const touch = navigator.maxTouchPoints > 0 || window.matchMedia("(any-pointer: coarse)").matches;
   document.documentElement.classList.toggle("touch", touch);
 
+  // ---------- sound ----------
+  const MUTE_KEY = "cockpit-drills:muted";
+  let muted = false;
+  try { muted = localStorage.getItem(MUTE_KEY) === "1"; } catch { /* storage blocked: sound on */ }
+  const sound = Sound.player(Sim, muted);
+  for (const ev of ["pointerdown", "pointerup", "click", "keydown"]) document.addEventListener(ev, () => sound.unlock(), true);
+  document.addEventListener("visibilitychange", () => sound.setAway(document.hidden));
+  function toggleMute() {
+    muted = !muted;
+    try { localStorage.setItem(MUTE_KEY, muted ? "1" : "0"); } catch { /* lasts until the page closes */ }
+    sound.setMuted(muted);
+    renderSide();
+  }
+
   // ---------- routing ----------
   let live = null;  // the active run
   function route() {
@@ -114,10 +128,11 @@
     app.innerHTML = `<div class="runview"><div id="panelHost"></div><aside id="side"></aside></div><div id="results"></div>`;
     // buttons never keep focus, so Space always means "confirm" and never re-presses the last control
     app.querySelector(".runview").addEventListener("mousedown", e => { if (e.target.closest("button")) e.preventDefault(); });
-    live = { run, state: created.state, spec, mode, fb: null, revealed: new Set(saved ? saved.revealed : []), hint: false, touched: !!saved, sure: 0, rowTap: 0, sig: "", saved: false, cueUntil: 0, cueText: "" };
+    live = { run, state: created.state, spec, mode, fb: null, revealed: new Set(saved ? saved.revealed : []), hint: false, touched: !!saved, sure: 0, rowTap: 0, sig: "", saved: false };
     if (saved) live.fb = { level: "info", text: "Resumed where you left off." };
     document.body.classList.add("flying");
     live.panel = Panel.build(document.getElementById("panelHost"), ac, act, { touch });
+    sound.start();
     live.timer = setInterval(loop, 100);
     renderSide();
     loop();
@@ -125,6 +140,7 @@
   function stop() {
     if (live) { saveRun(); clearInterval(live.timer); }
     live = null;
+    sound.stop();
     document.body.classList.remove("flying");
   }
   // Start over in the same mode. A Full flight asks for a second press first, since it can be long.
@@ -158,11 +174,11 @@
     const it = Runner.current(live.run);
     live.sure = 0;
     live.touched = true;
-    const cueBefore = live.run.log.length;
+    if (a.type === "press") sound.click("button");
+    else if (a.type === "set" && live.state.c[a.control] !== a.to) sound.click(ac.controls[a.control].type);
     const r = Runner.act(ac, Sim, live.run, live.state, a);
     live.state = r.state;
     if (r.fb) live.fb = r.fb;
-    if (live.run.log.length > cueBefore) cue();
     if (a.type !== "hint") { live.hint = false; Panel.highlight(live.panel, null); }
     if (r.fb && el) Panel.flash([el], r.fb.level);
     else if (r.fb && a.type === "confirm" && it) Panel.flashItem(live.panel, it, r.fb.level);
@@ -171,19 +187,16 @@
     renderSide();
     loop();
   }
-  function cue() {
-    const last = live.run.log[live.run.log.length - 1];
-    if (last && last.text) { live.cueText = last.text; live.cueUntil = live.run.t + 8; }
-  }
 
   function loop() {
     if (!live) return;
     const { run } = live;
     if (!document.hidden && !run.done) live.state = Runner.tick(ac, Sim, run, live.state, 0.1);
     const scn = run.scn;
-    let cueText = run.t < live.cueUntil ? live.cueText : "";
+    let cueText = Runner.cue(run, !sound.audible);
     if (scn && scn.def.clearedCue && live.state.fail && ["engFire", "elecFire"].some(k => scn.def.fail && scn.def.fail[k] && live.state.fail[k] === "out")) cueText = scn.def.clearedCue;
-    Panel.update(live.panel, live.state, Sim, { cue: cueText });
+    Panel.update(live.panel, live.state, Sim, { cue: cueText, slowSmoke: scn && !scn.practice && scn.def.fail && scn.def.fail.elecFire });
+    if (!run.done) sound.frame(live.state);
     const tEl = document.getElementById("clock");
     if (tEl) tEl.textContent = fmtT(run.t);
     if (run.done && !live.saved) finish();
@@ -202,7 +215,7 @@
   function renderSide() {
     if (!live) return;
     const { run } = live;
-    const sig = `${run.i}|${run.items.length}|${run.res.map(r => r.misses.length + (r.done ? "d" : "") + (r.skipped ? "s" : "")).join(",")}|${live.revealed.size}|${live.fb && live.fb.text}|${live.showEm}|${live.sure}`;
+    const sig = `${run.i}|${run.items.length}|${run.res.map(r => r.misses.length + (r.done ? "d" : "") + (r.skipped ? "s" : "")).join(",")}|${live.revealed.size}|${live.fb && live.fb.text}|${live.showEm}|${live.sure}|${muted}`;
     if (sig === live.sig) return;
     live.sig = sig;
     let html = "", ahead = 0;
@@ -223,7 +236,7 @@
     const oldList = side.querySelector(".items");
     const prevTop = oldList ? oldList.scrollTop : 0;
     side.innerHTML = `
-      <div class="sidehead"><a href="#home" class="back">‹ Home</a><span class="mode ${live.mode}">${live.mode === "recall" ? "RECALL" : "GUIDED"}</span><span id="clock" class="clock">${fmtT(run.t)}</span></div>
+      <div class="sidehead"><a href="#home" class="back">‹ Home</a><span class="mode ${live.mode}">${live.mode === "recall" ? "RECALL" : "GUIDED"}</span><span id="clock" class="clock">${fmtT(run.t)}</span><button class="mute" data-do="mute" aria-label="${muted ? "Sound is off. Turn it on" : "Sound is on. Turn it off"}" title="${muted ? "Sound off" : "Sound on"} (M)">${muted ? "🔇" : "🔊"}</button></div>
       <h2>${esc(run.title)}</h2>
       ${fb}
       <div class="btns">
@@ -261,6 +274,7 @@
     if (what === "confirm") act({ type: "confirm" });
     else if (what === "skip") act({ type: "skip" });
     else if (what === "restart") restart();
+    else if (what === "mute") toggleMute();
     else if (what === "emergency") { live.showEm = !live.showEm; renderSide(); }
     else if (what === "hint") {
       const it = Runner.current(live.run);
@@ -278,11 +292,13 @@
     if (e.key === " ") { e.preventDefault(); doBtn("confirm"); }
     else if (e.key === "h" || e.key === "H") doBtn("hint");
     else if (e.key === "r" || e.key === "R") doBtn("restart");
+    else if (e.key === "m" || e.key === "M") doBtn("mute");
     else if (e.key === "Escape") location.hash = "#home";
   });
 
   function finish() {
     live.saved = true;
+    sound.stop();
     if (live.spec.kind === "full") clearSave();
     const sum = Runner.summary(live.run);
     record(sum);
@@ -299,7 +315,7 @@
           <div><b>${pct(sum.accuracy)}</b><span>items right first time</span></div>
           <div><b>${sum.misses}</b><span>misses</span></div>
           <div><b>${sum.hints}</b><span>hints</span></div>
-          ${sum.recognition != null ? `<div><b>${sum.recognition.toFixed(1)} s</b><span>to recognise</span></div>` : ""}
+          ${sum.recognition != null ? `<div><b>${sum.recognition.toFixed(1)} s</b><span>to recognise, ${sum.noticed ? "noticed it yourself" : "after the text"}</span></div>` : ""}
         </div>
         ${noFail ? `<p>No failure this time. Staying ready for one is the drill.</p>` : ""}
         ${sum.scenario ? `<p>Scenario: ${esc(sum.scenario)}</p>` : ""}
@@ -358,9 +374,12 @@
         <li>Engine: it needs priming to start, the key springs back from START, mixture cutoff stops it, single magnetos drop RPM.</li>
       </ul>
       <h3>Keys</h3>
-      <ul><li><b>Space</b>, or a tap on the current checklist row: confirm an item that is already set, or an action item (briefings, checks)</li><li><b>H</b>: hint (counted)</li><li><b>R</b>: restart (twice in Full flight)</li><li><b>Esc</b>: home</li></ul>
+      <ul><li><b>Space</b>, or a tap on the current checklist row: confirm an item that is already set, or an action item (briefings, checks)</li><li><b>H</b>: hint (counted)</li><li><b>R</b>: restart (twice in Full flight)</li><li><b>M</b>: sound on or off</li><li><b>Esc</b>: home</li></ul>
       <h3>Colours on the panel</h3>
       <p>Green: right. Red: a miss. Amber: no miss, but not finished or not there yet.</p>
+      <h3>Sound and failures</h3>
+      <p>In a drill the panel tells you first: listen to the engine, watch the gauges, look for smoke. Text describing the failure appears only after
+      ${Runner.CUE_WAIT} seconds. With the sound off it appears at once. In the air the engine fades back a few seconds after each power change. The sounds are made by the app, not recorded.</p>
       <h3>Full flight</h3>
       <p>It saves as you go. Leave any time and pick it up from the home page. One flight is kept, in this browser; finishing or restarting clears it.</p>
       <h3>Scoring</h3>

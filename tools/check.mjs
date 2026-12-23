@@ -60,6 +60,8 @@ for (const f of files) {
     if (!ac.emergency.find(l => l.id === d.emergency)) err(w, `emergency ${d.emergency} unknown`);
     const list = ac.normal.find(l => l.id === d.during);
     if (d.trigger.afterItem && list && d.trigger.afterItem[1] >= list.items.length - 1) err(w, "trigger range must end before the last item");
+    if (!d.cue) err(w, "no cue text");
+    if (d.cueFrom && !K[d.cueFrom]) err(w, `unknown check ${d.cueFrom}`);
     if (d.trigger.onSet) okState(w, d.trigger.onSet.control, d.trigger.onSet.to);
     if (!d.trigger.afterItem && !d.trigger.onSet) err(w, "no trigger");
   }
@@ -72,7 +74,7 @@ for (const f of files) {
   const text = readFileSync(new URL("aircraft/" + f, root), "utf8");
   if (text.includes("—")) err(at, "contains an em dash");
 }
-for (const f of ["index.html", "app.js", "panel.js", "runner.js", "sim.js", "README.md"]) {
+for (const f of ["index.html", "app.js", "panel.js", "runner.js", "sim.js", "sound.js", "README.md"]) {
   try { if (readFileSync(new URL(f, root), "utf8").includes("—")) err(f, "contains an em dash"); } catch { err(f, "missing"); }
 }
 

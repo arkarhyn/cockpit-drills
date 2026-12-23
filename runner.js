@@ -37,6 +37,7 @@
       if (spec.kind === "emergency") {
         state = Sim.fromPreset(ac, list.practice.preset);
         state = inject(state, list.practice.fail, rng);
+        if (state.fail.alt) state.elec.volts = Sim.BATT_VOLTS;  // practice starts with the failure already showing
       } else state = Sim.fromPreset(ac, list.preset);
     } else if (spec.kind === "full") {
       for (const l of ac.normal) addSection(l, "normal");
@@ -51,7 +52,7 @@
       run.title = spec.kind === "drill" ? def.title : "Surprise: " + list.title;
       state = Sim.fromPreset(ac, list.preset);
       if (def) {
-        const scn = { id: def.id, def, phase: "armed", tTrig: null, tDecl: null };
+        const scn = { id: def.id, def, phase: "armed", tTrig: null, tDecl: null, tSign: null, tTold: null };
         if (def.trigger.afterItem) {
           const [a, b] = def.trigger.afterItem;
           scn.at = Math.min(list.items.length - 1, a + Math.floor(rng() * (b - a + 1)));
@@ -96,8 +97,17 @@
     state = inject(state, scn.def.fail, rng);
     scn.phase = "triggered";
     scn.tTrig = run.t;
-    run.log.push({ t: run.t, type: "cue", text: scn.def.cue || "" });
     return state;
+  }
+
+  // The text that describes a failure. It waits, so the pilot can notice first; with no sound it does not wait.
+  // The wait counts from the first sign of trouble: the failure itself, or the scenario's cueFrom check.
+  const CUE_WAIT = 10, CUE_SHOW = 8;
+  function cue(run, silent) {
+    const scn = run.scn;
+    if (!scn || scn.phase !== "triggered" || !scn.def.cue || scn.tSign == null) return "";
+    if (scn.tTold == null && run.t - scn.tSign >= (silent ? 0 : CUE_WAIT)) scn.tTold = run.t;
+    return scn.tTold != null && run.t - scn.tTold < CUE_SHOW ? scn.def.cue : "";
   }
 
   function miss(run, why) {
@@ -206,7 +216,10 @@
   function tick(ac, Sim, run, state, dt) {
     if (run.done) return state;
     run.t += dt;
-    return Sim.tick(state, dt);
+    state = Sim.tick(state, dt);
+    const scn = run.scn;
+    if (scn && scn.phase === "triggered" && scn.tSign == null && check(ac, Sim, scn.def.cueFrom, state)) scn.tSign = scn.def.cueFrom ? run.t : scn.tTrig;
+    return state;
   }
 
   // The action a perfect pilot would take now, or null to wait. Drives the tests and the hint.
@@ -240,6 +253,7 @@
       accuracy: counted.length ? (counted.length - missed.length) / counted.length : 1,
       hints: run.hints,
       recognition: scn && !scn.practice && scn.tDecl != null ? scn.tDecl - scn.tTrig : null,
+      noticed: scn && !scn.practice && scn.tDecl != null ? scn.tTold == null : null,
       scenario: scn && !scn.practice ? scn.def.title : null,
       missedKeys: missed.map(x => ({ key: x.it.key, say: x.it.say, resp: x.it.resp, why: x.r.misses.map(m => m.why).concat(x.r.skipped ? ["skipped"] : []) }))
     };
@@ -260,6 +274,6 @@
     return JSON.parse(JSON.stringify({ run: snap.run, state: snap.state }));
   }
 
-  const api = { snapshot, restore, create, act, tick, current, ideal, summary, describe, findList, check };
+  const api = { cue, CUE_WAIT, snapshot, restore, create, act, tick, current, ideal, summary, describe, findList, check };
   if (typeof module === "object" && module.exports) module.exports = api; else root.Runner = api;
 })(typeof self !== "undefined" ? self : this);

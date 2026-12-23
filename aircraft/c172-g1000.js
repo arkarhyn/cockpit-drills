@@ -355,7 +355,8 @@
         fail: { elecFire: "burning" }, emergency: "emer-elec-fire",
         cue: "A smell of burning insulation; thin smoke from behind the panel.", clearedCue: "The smoke is clearing." },
       { id: "drill-low-volts", title: "Alternator failure", during: "cruise", trigger: { afterItem: [1, 5] },
-        fail: { alt: "random" }, emergency: "emer-low-volts", cue: null }
+        fail: { alt: "random" }, emergency: "emer-low-volts",
+        cue: "LOW VOLTS is on and the battery is discharging.", cueFrom: "lowVoltsOn" }
     ],
 
     // Panel layout for panel.js. Displays are drawn as a G1000 pair; rows hold the switches and levers.

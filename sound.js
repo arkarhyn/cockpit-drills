@@ -6,12 +6,12 @@
   // Loudness of each sound, in one place so it is easy to tune by ear.
   const LEVEL = {
     toggle: 2.4, button: 1.9, select: 0.9, lever: 0.8,
-    engine: 0.5, starter: 0.4, catch: 0.7, pump: 0.035,
-    horn: 0.3, apDisc: 0.32, chime: 0.4,
+    engine: 0.28, starter: 0.32, catch: 0.7, pump: 0.035,
+    horn: 0.17, apDisc: 0.32, chime: 0.24,
     bang: 2.6, cough: 0.9, fire: 0.55
   };
   // The engine's share of its own level: on the ground or just after a power change, and once it has faded back.
-  const ENGINE_UP = 1, ENGINE_FAINT = 0.22;
+  const ENGINE_UP = 1, ENGINE_FAINT = 0.16;
 
   function create(ctx) {
     const now = () => ctx.currentTime;
@@ -93,16 +93,25 @@
     const osc = (type, f, to, t) => { const o = ctx.createOscillator(); o.type = type; o.frequency.value = f; o.connect(to); o.start(t); return o; };
     const loop = (buf, to, t) => { const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true; s.connect(to); s.start(t); return s; };
 
-    // starter motor: a geared whine that labours on each compression stroke
+    // starter motor: "ruh-ruh-ruh", one chug per compression stroke (about 6 a second). Built once as a loop
+    // from noise and low thumps; steady buzzing tones here sounded like an insect.
+    let crankBuf = null;
     const starter = held(LEVEL.starter, 0.02, 0.04, (g, t) => {
-      const trem = gain(0.6, g);
-      const lfo = ctx.createOscillator(), depth = ctx.createGain();
-      lfo.frequency.value = 6; depth.gain.value = 0.4; lfo.connect(depth); depth.connect(trem.gain); lfo.start(t);
-      const bend = ctx.createGain(); bend.gain.value = 14; lfo.connect(bend);
-      const body = filter("bandpass", 700, 0.6, trem);
-      const a = osc("sawtooth", 205, body, t), b = osc("square", 412, gain(0.35, body), t);
-      bend.connect(a.frequency); bend.connect(b.frequency);
-      return [lfo, a, b, loop(white, filter("bandpass", 1400, 1, gain(0.35, trem)), t)];
+      crankBuf = crankBuf || buffer(1.32, (d, rate) => {
+        const n = 8, len = d.length / n;
+        let lp = 0, hp = 0, ph = 0;
+        for (let i = 0; i < d.length; i++) {
+          const k = Math.floor(i / len), x = (i % len) / len;
+          const push = Math.pow(Math.sin(Math.PI * Math.pow(x, 0.7)), 2);  // swells into each stroke, then lets go
+          const v = [1, 0.86, 0.95, 0.8, 0.98, 0.88, 0.93, 0.82][k];
+          const w = Math.random() * 2 - 1;
+          lp += 0.13 * (w - lp); hp += 0.02 * (lp - hp);
+          ph += 2 * Math.PI * (150 - 45 * push) / rate;  // the motor slows as it pushes against compression
+          const motor = Math.sin(ph) + 0.6 * Math.sin(2 * ph) + 0.4 * Math.sin(3 * ph) + 0.2 * Math.sin(5 * ph);
+          d[i] = v * (0.12 + 0.88 * push) * ((lp - hp) * 1.9 + motor * 0.16);
+        }
+      });
+      return [loop(crankBuf, filter("lowpass", 1800, 0.5, g), t)];
     });
     // reed stall horn: nasal, slightly unsteady
     const horn = held(LEVEL.horn, 0.06, 0.05, (g, t) => {
@@ -193,6 +202,77 @@
     return { play, starter, horn, pump, fire, engine, engineQuit, silence, master, names: Object.keys(shots) };
   }
 
-  const api = { create, LEVEL, ENGINE_UP, ENGINE_FAINT };
+  // ---- what should be heard, from the panel's state ----
+  // Pure logic, so Node can test it. Feed it each new state; it answers with the sounds that hold right now
+  // and the ones to play once.
+  const UP_FOR = 4;       // seconds the engine stays up after a power change in the air
+  const CHIME_GAP = 3;    // an engine failure lights two warnings together: one chime is enough
+  const QUIT = { mech: "bang", fuel: "cough" };
+  function tracker(Sim) {
+    let last = null, upUntil = 0, chimed = -Infinity;
+    const warnings = s => Sim.annunciations(s).filter(a => a.level === "warn" && a.text !== "STALL").map(a => a.text);
+    return s => {
+      const c = s.c, on = s.eng.running, air = s.fl.air, now = { on, air, throttle: c.throttle, mixture: c.mixture, disc: s.flags.apDisc, warn: warnings(s) };
+      const was = last || { ...now, air: false };
+      last = now;
+      const shots = [];
+      if (air && (!was.air || was.throttle !== now.throttle || was.mixture !== now.mixture || !was.on)) upUntil = s.t + UP_FOR;
+      if (on && !was.on) shots.push("catch");
+      if (now.disc != null && now.disc !== was.disc) shots.push("apDisc");
+      if (air && was.air && s.t - chimed >= CHIME_GAP && now.warn.some(w => !was.warn.includes(w))) { shots.push("chime"); chimed = s.t; }
+      const powered = c.battery === "on";
+      return {
+        shots,
+        quit: was.on && !on ? QUIT[s.fail.engFail] || "stop" : null,
+        engine: on ? { rpm: s.eng.rpm, level: !air || s.t < upUntil ? ENGINE_UP : ENGINE_FAINT } : null,
+        starter: powered && c.magnetos === "start" && !on,
+        pump: powered && c.fuelPump === "on",
+        horn: air && s.fl.ias < 50,  // the real horn is a reed in the wing: it works with the power off
+        fire: s.fail.engFire === "burning"
+      };
+    };
+  }
+
+  // ---- the page's sound: one audio context, a mute switch, and the tracker for the current run ----
+  function player(Sim, muted) {
+    const AC = root.AudioContext || root.webkitAudioContext;
+    let ctx = null, snd = null, track = null, away = false, eng = null;
+    const live = () => snd && !muted && !away && ctx.state === "running";
+    const hush = () => { eng = null; if (snd) snd.silence(); };
+    return {
+      // Browsers allow sound only after a tap or a key, so this runs on every one until it works.
+      unlock() {
+        if (!AC || muted || away) return;
+        try {
+          if (!ctx) { ctx = new AC(); snd = create(ctx); }
+          if (ctx.state !== "running") ctx.resume().catch(() => {});
+        } catch { ctx = snd = null; }
+      },
+      start() { hush(); track = tracker(Sim); },
+      stop() { hush(); track = null; },
+      click(kind) { if (snd && !muted && !away) snd.play(kind); },
+      frame(s) {
+        if (!track || away) return;
+        const w = track(s);
+        if (!live()) return;
+        if (w.quit && eng) snd.engineQuit(w.quit);
+        for (const k of ["starter", "pump", "horn", "fire"]) snd[k](w[k]);
+        w.shots.forEach(n => snd.play(n));
+        if (!w.engine) eng = null;
+        else if (!eng || Math.abs(eng.rpm - w.engine.rpm) > 1 || eng.level !== w.engine.level) { eng = w.engine; snd.engine(eng.rpm, eng.level); }
+      },
+      setMuted(m) { muted = m; if (m) hush(); else this.unlock(); },
+      setAway(a) {
+        away = a;
+        if (!ctx) return;
+        if (!a) return this.unlock();
+        hush();
+        setTimeout(() => { if (away) ctx.suspend().then(() => this.unlock()); }, 800);  // after the fade; unlock does nothing while still away
+      },
+      get audible() { return !!AC && !muted; }
+    };
+  }
+
+  const api = { create, tracker, player, LEVEL, ENGINE_UP, ENGINE_FAINT };
   if (typeof module === "object" && module.exports) module.exports = api; else root.Sound = api;
 })(typeof self !== "undefined" ? self : this);

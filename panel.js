@@ -143,6 +143,7 @@
     set(v.cue, extra.cue || "");
     v.cue.classList.toggle("show", !!extra.cue);
     v.smoke.classList.toggle("show", s.fail.engFire === "burning" || s.fail.elecFire === "burning");
+    v.smoke.classList.toggle("slow", !!extra.slowSmoke);
   }
 
   function highlight(p, it) {
